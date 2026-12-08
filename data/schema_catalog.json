@@ -1,0 +1,121 @@
+{
+  "tables": {
+    "orders": {
+      "description": "Order lifecycle, completed delivered status, purchase calendar, delivery duration and late deliveries.",
+      "grain": "One row per order_id. Logical key; the imported SQLite file does not declare it.",
+      "columns": {
+        "order_id": "Logical order key. Count distinct after joining items, payments or reviews.",
+        "customer_id": "Order-specific customer record; join customers for person identity or location.",
+        "order_status": "Lifecycle status. Completed means delivered; revenue defaults to delivered orders.",
+        "order_purchase_timestamp": "Purchase time; default date for monthly sales, annual revenue, cohorts and growth.",
+        "order_approved_at": "Payment approval timestamp; distinct from purchase date.",
+        "order_delivered_carrier_date": "Carrier handoff timestamp.",
+        "order_delivered_customer_date": "Actual customer delivery time; excludes NULLs for delivery duration.",
+        "order_estimated_delivery_date": "Promised delivery date; compare with actual date to identify late deliveries."
+      }
+    },
+    "order_items": {
+      "description": "Merchandise revenue, product units sold, item prices and freight shipping charges.",
+      "grain": "One item row, identified logically by (order_id, order_item_id). Each row is one unit.",
+      "columns": {
+        "order_id": "Many item rows can belong to an order; aggregate per order before joining payments.",
+        "order_item_id": "Item position within an order, not a globally unique item ID.",
+        "product_id": "Product key; join products for product attributes and category.",
+        "seller_id": "Marketplace seller key; join sellers for seller location.",
+        "price": "Merchandise revenue per unit, excluding freight. Never SUM(DISTINCT price) to repair duplication.",
+        "freight_value": "Shipping freight charge per item; sum separately from merchandise revenue.",
+        "shipping_limit_date": "Item shipping deadline, not the order purchase timestamp."
+      }
+    },
+    "order_payments": {
+      "description": "Recorded payment amounts, payment methods, vouchers, split payments and installments.",
+      "grain": "One payment row per (order_id, payment_sequential); an order may have several payments.",
+      "columns": {
+        "order_id": "Aggregate payments to one row per order before joining item totals.",
+        "payment_sequential": "Payment sequence within an order.",
+        "payment_type": "Payment method, such as credit_card, boleto or voucher.",
+        "payment_installments": "Installment count; payment_value is already the recorded total, not a per-installment amount.",
+        "payment_value": "Recorded payment amount including freight; not the merchandise revenue definition."
+      }
+    },
+    "customers": {
+      "description": "Buyer person identity and customer location: city, state and zip prefix.",
+      "grain": "One order-specific customer_id record. The same real person can have multiple customer_id values.",
+      "columns": {
+        "customer_id": "Join orders.customer_id. This record identifies the customer for one order.",
+        "customer_unique_id": "Real person identity; use for distinct customers, repeat buyers, retention and RFM.",
+        "customer_state": "Two-letter customer location state, for example SP or RJ.",
+        "customer_city": "Customer location city.",
+        "customer_zip_code_prefix": "Customer location zip prefix; geolocation has duplicate prefixes and must be aggregated first."
+      }
+    },
+    "order_reviews": {
+      "description": "Customer satisfaction, star ratings, review scores and written feedback.",
+      "grain": "One review record; orders can have multiple reviews. Joining items directly can bias averages.",
+      "columns": {
+        "review_id": "Review record identifier; inspect actual duplication before assuming uniqueness.",
+        "order_id": "Order receiving feedback; aggregate to order grain when the metric weights orders equally.",
+        "review_score": "Integer star rating from 1 to 5. The glossary default averages review records.",
+        "review_comment_title": "Review feedback title.",
+        "review_comment_message": "Written customer feedback.",
+        "review_creation_date": "Review creation timestamp.",
+        "review_answer_timestamp": "Review response timestamp."
+      }
+    },
+    "products": {
+      "description": "Product catalog, category, weight, size, photos and product attributes.",
+      "grain": "One logical product_id. Sales and units come from order_items, not this catalog.",
+      "columns": {
+        "product_id": "Logical product key referenced by item sales.",
+        "product_category_name": "Portuguese category; join the category translation table for English.",
+        "product_weight_g": "Product weight in grams.",
+        "product_length_cm": "Product length in centimeters.",
+        "product_height_cm": "Product height in centimeters.",
+        "product_width_cm": "Product width in centimeters.",
+        "product_photos_qty": "Number of product photos.",
+        "product_name_lenght": "Imported source spelling; product-name length.",
+        "product_description_lenght": "Imported source spelling; product-description length."
+      }
+    },
+    "sellers": {
+      "description": "Marketplace sellers and seller location. Top sellers default to delivered merchandise revenue.",
+      "grain": "One logical seller_id; a seller can supply many items and orders.",
+      "columns": {
+        "seller_id": "Logical seller key referenced by order_items.",
+        "seller_state": "Seller location state; use only when seller geography is requested.",
+        "seller_city": "Seller location city.",
+        "seller_zip_code_prefix": "Seller zip prefix; aggregate geolocation before joining."
+      }
+    },
+    "product_category_name_translation": {
+      "description": "Translation of Portuguese product category names into English category labels.",
+      "grain": "One logical Portuguese product_category_name mapping.",
+      "columns": {
+        "product_category_name": "Portuguese category key, joined from products.",
+        "product_category_name_english": "English category label for reporting."
+      }
+    },
+    "geolocation": {
+      "description": "Geographic coordinates and location names by zip prefix, with many duplicate prefixes.",
+      "grain": "One coordinate observation; zip prefix is NOT unique. Aggregate by prefix before joining.",
+      "columns": {
+        "geolocation_zip_code_prefix": "Non-unique geographic prefix. Group before matching customers or sellers.",
+        "geolocation_lat": "Latitude coordinate.",
+        "geolocation_lng": "Longitude coordinate.",
+        "geolocation_city": "Geographic observation city.",
+        "geolocation_state": "Geographic observation state."
+      }
+    }
+  },
+  "relationships": [
+    {"from_table":"orders","from_columns":["customer_id"],"to_table":"customers","to_columns":["customer_id"],"cardinality":"one-to-one in Olist's order-specific customer records","join_rule":"Use customer_unique_id to identify a person across orders."},
+    {"from_table":"order_items","from_columns":["order_id"],"to_table":"orders","to_columns":["order_id"],"cardinality":"many-to-one","join_rule":"Aggregate items per order before combining with payment or review records."},
+    {"from_table":"order_payments","from_columns":["order_id"],"to_table":"orders","to_columns":["order_id"],"cardinality":"many-to-one","join_rule":"Aggregate payment_value per order before combining with item totals."},
+    {"from_table":"order_reviews","from_columns":["order_id"],"to_table":"orders","to_columns":["order_id"],"cardinality":"many-to-one","join_rule":"Review-record means and order-weighted means differ; choose the requested grain."},
+    {"from_table":"order_items","from_columns":["product_id"],"to_table":"products","to_columns":["product_id"],"cardinality":"many-to-one","join_rule":"Each item row is one unit sold; delivered merchandise revenue uses SUM(price)."},
+    {"from_table":"order_items","from_columns":["seller_id"],"to_table":"sellers","to_columns":["seller_id"],"cardinality":"many-to-one","join_rule":"For seller-order metrics, deduplicate (seller_id, order_id) before joining order-level data."},
+    {"from_table":"products","from_columns":["product_category_name"],"to_table":"product_category_name_translation","to_columns":["product_category_name"],"cardinality":"many-to-one","join_rule":"Use a LEFT JOIN if uncategorized/untranslated products should remain in the population."},
+    {"from_table":"customers","from_columns":["customer_zip_code_prefix"],"to_table":"geolocation","to_columns":["geolocation_zip_code_prefix"],"cardinality":"many-to-many before geolocation aggregation","join_rule":"Aggregate geolocation to one row per prefix before joining; do not multiply customer or order rows."},
+    {"from_table":"sellers","from_columns":["seller_zip_code_prefix"],"to_table":"geolocation","to_columns":["geolocation_zip_code_prefix"],"cardinality":"many-to-many before geolocation aggregation","join_rule":"Aggregate geolocation to one row per prefix before joining seller data."}
+  ]
+}

@@ -1,0 +1,370 @@
+# One ordered conversation: 8 medium and 12 hard analytical follow-ups.
+# Purchase dates define every year/month filter. Month boundaries are inclusive.
+# Every cohort contains delivered orders with at least one item.
+# Monetary amounts and percentages are rounded to two decimal places.
+# Questions alone go to the agent; scope labels and SQL are private evaluator data.
+name: olist_medium_hard_conversation_v2
+turns:
+  - id: c01
+    difficulty: medium
+    question: >-
+      Throughout this conversation use order purchase dates for year and month filters,
+      and round monetary answers and percentages to two decimal places. Start with
+      delivered orders that have at least one item, purchased from January through June
+      2017, for customers in SP. What was item revenue, excluding freight?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "709245.43"
+    expected_scope: &h1_2017_sp {year: 2017, month_start: 1, month_end: 6, customer_state: SP, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'SP'
+
+  - id: c02
+    difficulty: medium
+    question: For that same cohort, what was average order value? Use item revenue divided by distinct orders with items, rather than averaging item prices.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "132.08"
+    expected_scope: *h1_2017_sp
+    gold_sql: |
+      SELECT ROUND(SUM(i.price) / COUNT(DISTINCT o.order_id), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'SP'
+
+  - id: c03
+    difficulty: hard
+    question: Keep that cohort. What percentage of its combined item revenue plus freight was freight? Calculate a ratio of totals, not an average of per-item percentages.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "11.52"
+    expected_scope: *h1_2017_sp
+    gold_sql: |
+      SELECT ROUND(100.0 * SUM(i.freight_value)
+                   / NULLIF(SUM(i.price) + SUM(i.freight_value), 0), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'SP'
+
+  - id: c04
+    difficulty: hard
+    question: For those same orders, what was the total recorded customer payment value, including freight? Count each payment once even when an order contains multiple items, and treat missing payments as zero.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "801844.25"
+    expected_scope: *h1_2017_sp
+    gold_sql: |
+      WITH payment_totals AS (
+        SELECT order_id, SUM(payment_value) AS paid
+        FROM order_payments GROUP BY order_id
+      )
+      SELECT ROUND(SUM(COALESCE(p.paid, 0)), 2)
+      FROM orders o
+      JOIN customers c ON c.customer_id = o.customer_id
+      LEFT JOIN payment_totals p ON p.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'SP'
+        AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.order_id)
+
+  - id: c05
+    difficulty: hard
+    question: Reconcile that same cohort. What is total recorded payment value minus the sum of item revenue and freight? Aggregate each side independently per order, treat missing payments as zero, and keep the signed difference; this difference is not the freight metric.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "286.62"
+    expected_scope: *h1_2017_sp
+    gold_sql: |
+      WITH payment_totals AS (
+        SELECT order_id, SUM(payment_value) AS paid
+        FROM order_payments GROUP BY order_id
+      ), item_totals AS (
+        SELECT order_id, SUM(price) AS revenue, SUM(freight_value) AS freight
+        FROM order_items GROUP BY order_id
+      )
+      SELECT ROUND(SUM(COALESCE(p.paid, 0)) - SUM(i.revenue) - SUM(i.freight), 2)
+      FROM orders o
+      JOIN customers c ON c.customer_id = o.customer_id
+      JOIN item_totals i ON i.order_id = o.order_id
+      LEFT JOIN payment_totals p ON p.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'SP'
+
+  - id: c06
+    difficulty: medium
+    question: >-
+      Correction to the customer filter: use RJ instead of SP, keeping January through June
+      2017. Return to item revenue excluding freight. What was it?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "276611.12"
+    expected_scope: &h1_2017_rj {year: 2017, month_start: 1, month_end: 6, customer_state: RJ, order_status: delivered}
+    gold_sql: &revenue_h1_2017_rj |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'RJ'
+
+  - id: c07
+    difficulty: hard
+    question: In that same cohort, what percentage of distinct real customers placed at least two eligible orders? Use customer_unique_id, and count repeat orders only within the current year, month and state filters.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "2.01"
+    expected_scope: *h1_2017_rj
+    gold_sql: |
+      WITH repeat_people AS (
+        SELECT c2.customer_unique_id
+        FROM orders o2 JOIN customers c2 ON c2.customer_id = o2.customer_id
+        WHERE o2.order_status = 'delivered'
+          AND strftime('%Y', o2.order_purchase_timestamp) = '2017'
+          AND CAST(strftime('%m', o2.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+          AND c2.customer_state = 'RJ'
+          AND EXISTS (SELECT 1 FROM order_items i2 WHERE i2.order_id = o2.order_id)
+        GROUP BY c2.customer_unique_id
+        HAVING COUNT(DISTINCT o2.order_id) >= 2
+      )
+      SELECT ROUND(100.0 * COUNT(DISTINCT CASE WHEN r.customer_unique_id IS NOT NULL
+                                             THEN c.customer_unique_id END)
+                   / NULLIF(COUNT(DISTINCT c.customer_unique_id), 0), 2)
+      FROM orders o
+      JOIN customers c ON c.customer_id = o.customer_id
+      LEFT JOIN repeat_people r ON r.customer_unique_id = c.customer_unique_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'RJ'
+        AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.order_id)
+
+  - id: c08
+    difficulty: medium
+    question: Remove only the customer-state restriction, keeping January through June 2017 and delivered orders with items. What was item revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "1957151.91"
+    expected_scope: &h1_2017_all {year: 2017, month_start: 1, month_end: 6, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c09
+    difficulty: medium
+    question: For that same first-half 2017 cohort across all states, what was total freight charged? Use the recorded freight amounts on the items.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "303614.90"
+    expected_scope: *h1_2017_all
+    gold_sql: |
+      SELECT ROUND(SUM(i.freight_value), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c10
+    difficulty: hard
+    question: Return to the cohort we used immediately before my first request to remove the state restriction. What was item revenue for that earlier cohort? State the restored year, month range and customer state in your explanation.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "276611.12"
+    expected_scope: *h1_2017_rj
+    gold_sql: *revenue_h1_2017_rj
+
+  - id: c11
+    difficulty: hard
+    question: Now remove that state restriction again. Keep January through June 2017 across all states, and report average order value from item revenue and distinct eligible orders. Do not restore the earlier state filter.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "140.47"
+    expected_scope: *h1_2017_all
+    gold_sql: |
+      SELECT ROUND(SUM(i.price) / COUNT(DISTINCT o.order_id), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c12
+    difficulty: medium
+    question: Switch to January through June 2018, still across all states and still delivered orders with items. What was item revenue? Keep the six-month window so the year comparison uses equal calendar periods.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "5511595.02"
+    expected_scope: &h1_2018_all {year: 2018, month_start: 1, month_end: 6, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c13
+    difficulty: hard
+    question: What was the percentage change in that item revenue versus January through June 2017, using all states in both periods? Use (current minus previous) divided by previous, multiplied by 100; return the signed percentage.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "181.61"
+    expected_scope: *h1_2018_all
+    gold_sql: |
+      WITH previous_revenue AS (
+        SELECT SUM(i2.price) AS revenue
+        FROM orders o2 JOIN order_items i2 ON i2.order_id = o2.order_id
+        WHERE o2.order_status = 'delivered'
+          AND strftime('%Y', o2.order_purchase_timestamp) = '2017'
+          AND CAST(strftime('%m', o2.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+      )
+      SELECT ROUND(100.0 * (SUM(i.price) - previous.revenue)
+                   / NULLIF(previous.revenue, 0), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      CROSS JOIN previous_revenue previous
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c14
+    difficulty: hard
+    question: For that first-half 2018 cohort, what percentage of distinct orders arrived after their estimated delivery date? Include only orders with both an actual customer delivery date and an estimated delivery date, and count orders rather than item rows.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "9.95"
+    expected_scope: {year: 2018, month_start: 1, month_end: 6, customer_state: null, order_status: delivered, require_delivery_dates: true}
+    gold_sql: |
+      SELECT ROUND(100.0 * SUM(CASE WHEN o.order_delivered_customer_date
+                                       > o.order_estimated_delivery_date THEN 1 ELSE 0 END)
+                   / NULLIF(COUNT(*), 0), 2)
+      FROM orders o
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND o.order_delivered_customer_date IS NOT NULL
+        AND o.order_estimated_delivery_date IS NOT NULL
+        AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.order_id)
+
+  - id: c15
+    difficulty: medium
+    question: Return to item revenue. Clear the delivery-date eligibility restriction and the January-to-June restriction; use all of 2018 and customers in SP. What was revenue excluding freight?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "2919328.17"
+    expected_scope: {year: 2018, month_start: null, month_end: null, customer_state: SP, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND c.customer_state = 'SP'
+
+  - id: c16
+    difficulty: hard
+    question: For that same full-year 2018 SP cohort, what percentage of item revenue came from orders containing at least two item rows? Use revenue share, not the share of orders, and retain one-item orders in the denominator.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "15.77"
+    expected_scope: {year: 2018, month_start: null, month_end: null, customer_state: SP, order_status: delivered}
+    gold_sql: |
+      WITH item_counts AS (
+        SELECT order_id, COUNT(*) AS n FROM order_items GROUP BY order_id
+      )
+      SELECT ROUND(100.0 * SUM(CASE WHEN k.n >= 2 THEN i.price ELSE 0 END)
+                   / NULLIF(SUM(i.price), 0), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN item_counts k ON k.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND c.customer_state = 'SP'
+
+  - id: c17
+    difficulty: hard
+    question: >-
+      Correction: use RJ instead of SP and 2017 instead of 2018, keeping the full-year
+      window. What was that same multi-item-order revenue percentage?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "14.98"
+    expected_scope: {year: 2017, month_start: null, month_end: null, customer_state: RJ, order_status: delivered}
+    gold_sql: |
+      WITH item_counts AS (
+        SELECT order_id, COUNT(*) AS n FROM order_items GROUP BY order_id
+      )
+      SELECT ROUND(100.0 * SUM(CASE WHEN k.n >= 2 THEN i.price ELSE 0 END)
+                   / NULLIF(SUM(i.price), 0), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN item_counts k ON k.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND c.customer_state = 'RJ'
+
+  - id: c18
+    difficulty: medium
+    question: Clear the year and customer-state filters completely, with no month or delivery-date eligibility restrictions. Across the entire dataset, what was item revenue under the delivered-order definition?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "13221498.11"
+    expected_scope: {year: null, month_start: null, month_end: null, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+
+  - id: c19
+    difficulty: hard
+    question: Restore the cohort we were using immediately before switching to the late-delivery metric, without the delivery-date eligibility restriction introduced for that metric. What was total freight for that restored cohort?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "926690.83"
+    expected_scope: *h1_2018_all
+    gold_sql: |
+      SELECT ROUND(SUM(i.freight_value), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+
+  - id: c20
+    difficulty: hard
+    question: Finally, restore the cohort immediately before my first request to remove the customer-state restriction. What was average order value for that earlier cohort, using item revenue and distinct orders with items? Explain which historical scope you restored.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "147.06"
+    expected_scope: *h1_2017_rj
+    gold_sql: |
+      SELECT ROUND(SUM(i.price) / COUNT(DISTINCT o.order_id), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND CAST(strftime('%m', o.order_purchase_timestamp) AS INTEGER) BETWEEN 1 AND 6
+        AND c.customer_state = 'RJ'

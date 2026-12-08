@@ -1,0 +1,181 @@
+# Keep this order: every question belongs to ONE conversation.
+# Expected answers are for the bundled Olist dataset. They are never sent to the agent.
+# All year filters use orders.order_purchase_timestamp; money is rounded to two decimals.
+name: olist_scope_conversation
+turns:
+  - id: c01
+    question: What was revenue in 2017? Use order purchase dates for year filters throughout this conversation, and round monetary answers to two decimal places.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "5962902.01"
+    expected_scope: {year: 2017, customer_state: null, order_status: delivered}
+    gold_sql: &revenue_2017 |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+
+  - id: c02
+    question: And in 2018?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "7218125.12"
+    expected_scope: {year: 2018, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+
+  - id: c03
+    question: Keep 2018, but restrict customers to SP. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "2919328.17"
+    expected_scope: {year: 2018, customer_state: SP, order_status: delivered}
+    gold_sql: &revenue_2018_sp |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND c.customer_state = 'SP'
+
+  - id: c04
+    question: Now use RJ instead of SP. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "874934.14"
+    expected_scope: {year: 2018, customer_state: RJ, order_status: delivered}
+    gold_sql: &revenue_2018_rj |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2018'
+        AND c.customer_state = 'RJ'
+
+  - id: c05
+    question: Keep RJ, but change the year to 2017. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "876499.71"
+    expected_scope: {year: 2017, customer_state: RJ, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND c.customer_state = 'RJ'
+
+  - id: c06
+    question: For that same year and state, how many distinct delivered orders had at least one item?
+    type: integer
+    expected_answer: "5968"
+    expected_scope: {year: 2017, customer_state: RJ, order_status: delivered}
+    gold_sql: |
+      SELECT COUNT(DISTINCT o.order_id)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND c.customer_state = 'RJ'
+
+  - id: c07
+    question: What was the average order value for that same scope?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "146.87"
+    expected_scope: {year: 2017, customer_state: RJ, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price) / COUNT(DISTINCT o.order_id), 2)
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.order_id
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND c.customer_state = 'RJ'
+
+  - id: c08
+    question: How many distinct real customers placed those orders?
+    type: integer
+    expected_answer: "5789"
+    expected_scope: {year: 2017, customer_state: RJ, order_status: delivered}
+    gold_sql: |
+      SELECT COUNT(DISTINCT c.customer_unique_id)
+      FROM orders o
+      JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+        AND c.customer_state = 'RJ'
+        AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.order_id)
+
+  - id: c09
+    question: Remove the state restriction, but keep 2017. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "5962902.01"
+    expected_scope: {year: 2017, customer_state: null, order_status: delivered}
+    gold_sql: *revenue_2017
+
+  - id: c10
+    question: For those delivered orders, what was the total freight charged?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "958633.23"
+    expected_scope: {year: 2017, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.freight_value), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+        AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+
+  - id: c11
+    question: Return to revenue for that same year and state scope. What was it?
+    # "Same scope" means the latest active scope: c09 removed the state filter.
+    # This wording is less explicit; retain it to reproduce the original conversation.
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "5962902.01"
+    expected_scope: {year: 2017, customer_state: null, order_status: delivered}
+    gold_sql: *revenue_2017
+
+  - id: c12
+    question: Now use 2018 and restrict customers to SP. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "2919328.17"
+    expected_scope: {year: 2018, customer_state: SP, order_status: delivered}
+    gold_sql: *revenue_2018_sp
+
+  - id: c13
+    question: Use RJ instead. What was revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "874934.14"
+    expected_scope: {year: 2018, customer_state: RJ, order_status: delivered}
+    gold_sql: *revenue_2018_rj
+
+  - id: c14
+    question: Clear both the year and state filters. What is total revenue across the entire dataset?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "13221498.11"
+    expected_scope: {year: null, customer_state: null, order_status: delivered}
+    gold_sql: |
+      SELECT ROUND(SUM(i.price), 2)
+      FROM orders o JOIN order_items i ON i.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+
+  - id: c15
+    question: Return to the revenue scope we used immediately before discussing freight. What was that revenue?
+    type: number
+    absolute_tolerance: 0.01
+    expected_answer: "5962902.01"
+    expected_scope: {year: 2017, customer_state: null, order_status: delivered}
+    gold_sql: *revenue_2017

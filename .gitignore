@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local secrets and data
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+data/olist_data/
+evals/results/*
+!evals/results/.gitkeep
+var/

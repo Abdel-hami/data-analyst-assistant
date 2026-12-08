@@ -1,0 +1,96 @@
+# Olist eval set. Reference SQL must return exactly one row and one column.
+# IMPORTANT: run each gold_sql yourself in a SQLite browser and sanity-check the number.
+# A wrong gold answer makes your score meaningless.
+
+- id: q01
+  difficulty: easy
+  question: How many orders are there in total?
+  type: integer
+  gold_sql: SELECT COUNT(*) FROM orders
+
+- id: q02
+  difficulty: easy
+  question: How many orders were delivered?
+  type: integer
+  gold_sql: SELECT COUNT(*) FROM orders WHERE order_status = 'delivered'
+
+- id: q03
+  difficulty: medium
+  question: How many unique customers (real people) are there?
+  type: integer
+  gold_sql: SELECT COUNT(DISTINCT customer_unique_id) FROM customers
+
+- id: q04
+  difficulty: medium
+  question: What is the total revenue?
+  type: number
+  absolute_tolerance: 0.01
+  gold_sql: >
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status = 'delivered'
+
+- id: q05
+  difficulty: medium
+  question: What was the revenue in 2017?
+  type: number
+  absolute_tolerance: 0.01
+  gold_sql: >
+    SELECT ROUND(SUM(oi.price), 2)
+    FROM order_items oi JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status = 'delivered'
+      AND strftime('%Y', o.order_purchase_timestamp) = '2017'
+
+- id: q06
+  difficulty: medium
+  question: Which product category, in English, generated the most revenue?
+  type: text
+  gold_sql: >
+    SELECT t.product_category_name_english
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    JOIN product_category_name_translation t
+      ON t.product_category_name = p.product_category_name
+    WHERE o.order_status = 'delivered'
+    GROUP BY t.product_category_name_english
+    ORDER BY SUM(oi.price) DESC LIMIT 1
+
+- id: q07
+  difficulty: medium
+  question: Which customer state (two-letter code) has the most delivered orders?
+  type: text
+  gold_sql: >
+    SELECT c.customer_state
+    FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status = 'delivered'
+    GROUP BY c.customer_state ORDER BY COUNT(*) DESC LIMIT 1
+
+- id: q08
+  difficulty: medium
+  question: What is the average review score?
+  type: number
+  absolute_tolerance: 0.01
+  gold_sql: SELECT ROUND(AVG(review_score), 2) FROM order_reviews
+
+- id: q09
+  difficulty: hard
+  question: What is the average delivery time in days for delivered orders?
+  type: number
+  absolute_tolerance: 0.01
+  gold_sql: >
+    SELECT ROUND(AVG(julianday(order_delivered_customer_date)
+                   - julianday(order_purchase_timestamp)), 2)
+    FROM orders
+    WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
+
+- id: q10
+  difficulty: hard
+  question: How many customers (real people) placed more than one delivered order?
+  type: integer
+  gold_sql: >
+    SELECT COUNT(*) FROM (
+      SELECT c.customer_unique_id
+      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered'
+      GROUP BY c.customer_unique_id HAVING COUNT(*) > 1)

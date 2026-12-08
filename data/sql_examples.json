@@ -1,0 +1,433 @@
+{
+  "dialect": "SQLite",
+  "examples": [
+    {
+      "id": "category_threshold_cte",
+      "question": "Which English product categories generated more than 100000 in delivered merchandise revenue across all years?",
+      "patterns": [
+        "cte",
+        "category",
+        "revenue",
+        "threshold"
+      ],
+      "grain": "One row per English category.",
+      "assumptions": [
+        "Revenue excludes freight.",
+        "Untranslated categories are excluded by the translation join."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status"
+        ],
+        "order_items": [
+          "order_id",
+          "product_id",
+          "price"
+        ],
+        "products": [
+          "product_id",
+          "product_category_name"
+        ],
+        "product_category_name_translation": [
+          "product_category_name",
+          "product_category_name_english"
+        ]
+      },
+      "sql": "WITH category_revenue AS (\n  SELECT t.product_category_name_english AS category, SUM(i.price) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  JOIN products p ON p.product_id = i.product_id\n  JOIN product_category_name_translation t ON t.product_category_name = p.product_category_name\n  WHERE o.order_status = 'delivered'\n  GROUP BY t.product_category_name_english\n)\nSELECT category, ROUND(revenue, 2) AS revenue\nFROM category_revenue WHERE revenue > 100000 ORDER BY revenue DESC, category"
+    },
+    {
+      "id": "seller_order_reviews",
+      "question": "Which ten sellers have the highest order-weighted average review score, among sellers with at least twenty reviewed delivered orders?",
+      "patterns": [
+        "multiple_ctes",
+        "review",
+        "seller",
+        "average",
+        "grain"
+      ],
+      "grain": "One seller-order gets one mean review score, then each seller-order has equal weight.",
+      "assumptions": [
+        "Average multiple reviews within an order before joining.",
+        "Deduplicate seller-order pairs to prevent multi-item orders multiplying reviews.",
+        "This explicitly requested order-weighted metric differs from the default mean over review records."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status"
+        ],
+        "order_items": [
+          "order_id",
+          "seller_id"
+        ],
+        "order_reviews": [
+          "order_id",
+          "review_score"
+        ]
+      },
+      "sql": "WITH order_reviews_mean AS (\n  SELECT order_id, AVG(review_score) AS mean_score FROM order_reviews GROUP BY order_id\n), seller_orders AS (\n  SELECT DISTINCT seller_id, order_id FROM order_items\n)\nSELECT so.seller_id, COUNT(*) AS reviewed_orders, ROUND(AVG(r.mean_score), 2) AS average_score\nFROM seller_orders so JOIN orders o ON o.order_id = so.order_id\nJOIN order_reviews_mean r ON r.order_id = o.order_id\nWHERE o.order_status = 'delivered'\nGROUP BY so.seller_id HAVING COUNT(*) >= 20\nORDER BY average_score DESC, reviewed_orders DESC, so.seller_id LIMIT 10"
+    },
+    {
+      "id": "monthly_neighbors",
+      "question": "For every calendar month of 2017, show delivered revenue, previous and next month revenue, and month-over-month percentage growth.",
+      "patterns": [
+        "lag",
+        "lead",
+        "month",
+        "growth",
+        "comparison",
+        "calendar"
+      ],
+      "grain": "One row per calendar month.",
+      "assumptions": [
+        "Calendar spine fills missing months with zero before LAG and LEAD.",
+        "Growth is NULL for the first month or a zero prior-month denominator."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "price"
+        ]
+      },
+      "sql": "WITH RECURSIVE months(month) AS (\n  SELECT date('2017-01-01')\n  UNION ALL SELECT date(month, '+1 month') FROM months WHERE month < '2017-12-01'\n), revenue AS (\n  SELECT date(o.order_purchase_timestamp, 'start of month') AS month, SUM(i.price) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  WHERE o.order_status = 'delivered'\n    AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'\n  GROUP BY date(o.order_purchase_timestamp, 'start of month')\n), monthly AS (\n  SELECT m.month, COALESCE(r.revenue, 0) AS revenue\n  FROM months m LEFT JOIN revenue r ON r.month = m.month\n), neighbors AS (\n  SELECT month, revenue, LAG(revenue) OVER (ORDER BY month) AS previous_revenue,\n         LEAD(revenue) OVER (ORDER BY month) AS next_revenue FROM monthly\n)\nSELECT month, ROUND(revenue, 2) AS revenue, ROUND(previous_revenue, 2) AS previous_revenue,\n       ROUND(next_revenue, 2) AS next_revenue,\n       ROUND(100.0 * (revenue - previous_revenue) / NULLIF(previous_revenue, 0), 2) AS growth_pct\nFROM neighbors ORDER BY month"
+    },
+    {
+      "id": "state_top_products",
+      "question": "List the three highest-revenue delivered products in each of SP, RJ and MG during 2017, breaking revenue ties by product ID.",
+      "patterns": [
+        "row_number",
+        "top",
+        "product",
+        "ranking",
+        "customer",
+        "location"
+      ],
+      "grain": "One product per customer state, then three rows per state.",
+      "assumptions": [
+        "Location means customer state.",
+        "ROW_NUMBER uses a deterministic product_id tie-breaker."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "customer_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "product_id",
+          "price"
+        ],
+        "customers": [
+          "customer_id",
+          "customer_state"
+        ]
+      },
+      "sql": "WITH product_revenue AS (\n  SELECT c.customer_state, i.product_id, SUM(i.price) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  JOIN customers c ON c.customer_id = o.customer_id\n  WHERE o.order_status = 'delivered' AND c.customer_state IN ('SP', 'RJ', 'MG')\n    AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'\n  GROUP BY c.customer_state, i.product_id\n), ranked AS (\n  SELECT *, ROW_NUMBER() OVER (\n    PARTITION BY customer_state ORDER BY revenue DESC, product_id\n  ) AS position FROM product_revenue\n)\nSELECT customer_state, product_id, ROUND(revenue, 2) AS revenue, position\nFROM ranked WHERE position <= 3 ORDER BY customer_state, position"
+    },
+    {
+      "id": "seller_revenue_ties",
+      "question": "Find sellers in the top three distinct delivered-revenue levels of 2018, retaining every seller tied at those levels.",
+      "patterns": [
+        "dense_rank",
+        "seller",
+        "revenue",
+        "ranking",
+        "tie"
+      ],
+      "grain": "One row per seller; ties share a revenue rank.",
+      "assumptions": [
+        "Rank merchandise revenue rounded to currency cents.",
+        "Do not include seller_id inside DENSE_RANK ordering, since that would break revenue ties."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "seller_id",
+          "price"
+        ]
+      },
+      "sql": "WITH seller_revenue AS (\n  SELECT i.seller_id, ROUND(SUM(i.price), 2) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  WHERE o.order_status = 'delivered'\n    AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'\n  GROUP BY i.seller_id\n), ranked AS (\n  SELECT *, DENSE_RANK() OVER (ORDER BY revenue DESC) AS revenue_rank FROM seller_revenue\n)\nSELECT seller_id, revenue, revenue_rank FROM ranked\nWHERE revenue_rank <= 3 ORDER BY revenue_rank, seller_id"
+    },
+    {
+      "id": "monthly_running_revenue",
+      "question": "Show monthly delivered merchandise revenue and cumulative year-to-date revenue for 2017.",
+      "patterns": [
+        "running_total",
+        "cumulative",
+        "month",
+        "revenue",
+        "window"
+      ],
+      "grain": "One row per calendar month.",
+      "assumptions": [
+        "Aggregate to month before calculating the running total.",
+        "The window has an explicit ROWS frame."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "price"
+        ]
+      },
+      "sql": "WITH RECURSIVE months(month) AS (\n  SELECT date('2017-01-01')\n  UNION ALL SELECT date(month, '+1 month') FROM months WHERE month < '2017-12-01'\n), revenue AS (\n  SELECT date(o.order_purchase_timestamp, 'start of month') AS month, SUM(i.price) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  WHERE o.order_status = 'delivered'\n    AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'\n  GROUP BY date(o.order_purchase_timestamp, 'start of month')\n), monthly AS (\n  SELECT m.month, COALESCE(r.revenue, 0) AS revenue\n  FROM months m LEFT JOIN revenue r ON r.month = m.month\n)\nSELECT month, ROUND(revenue, 2) AS revenue,\n       ROUND(SUM(revenue) OVER (\n         ORDER BY month ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n       ), 2) AS year_to_date_revenue\nFROM monthly ORDER BY month"
+    },
+    {
+      "id": "monthly_rolling_revenue",
+      "question": "For 2017, show a rolling three-calendar-month revenue total and average, including the current month.",
+      "patterns": [
+        "rolling_window",
+        "moving_average",
+        "month",
+        "revenue",
+        "window"
+      ],
+      "grain": "One row per calendar month.",
+      "assumptions": [
+        "Fill absent calendar months before using a row-based window.",
+        "January and February have partial windows; window_months reports the denominator."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "price"
+        ]
+      },
+      "sql": "WITH RECURSIVE months(month) AS (\n  SELECT date('2017-01-01')\n  UNION ALL SELECT date(month, '+1 month') FROM months WHERE month < '2017-12-01'\n), revenue AS (\n  SELECT date(o.order_purchase_timestamp, 'start of month') AS month, SUM(i.price) AS revenue\n  FROM orders o JOIN order_items i ON i.order_id = o.order_id\n  WHERE o.order_status = 'delivered'\n    AND o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'\n  GROUP BY date(o.order_purchase_timestamp, 'start of month')\n), monthly AS (\n  SELECT m.month, COALESCE(r.revenue, 0) AS revenue\n  FROM months m LEFT JOIN revenue r ON r.month = m.month\n)\nSELECT month, ROUND(revenue, 2) AS revenue,\n       ROUND(SUM(revenue) OVER (\n         ORDER BY month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW\n       ), 2) AS rolling_revenue,\n       ROUND(AVG(revenue) OVER (\n         ORDER BY month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW\n       ), 2) AS rolling_average,\n       COUNT(*) OVER (ORDER BY month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS window_months\nFROM monthly ORDER BY month"
+    },
+    {
+      "id": "status_conditional_counts",
+      "question": "By purchase year from 2016 through 2018, report total orders, delivered orders, canceled orders and the cancellation percentage.",
+      "patterns": [
+        "conditional_aggregation",
+        "case",
+        "status",
+        "cancellation",
+        "percentage"
+      ],
+      "grain": "One order contributes once; one result row per year.",
+      "assumptions": [
+        "This request explicitly includes all statuses in the total and cancellation denominator.",
+        "Read orders directly; joining item rows would multiply order counts."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ]
+      },
+      "sql": "SELECT strftime('%Y', order_purchase_timestamp) AS year, COUNT(*) AS total_orders,\n       SUM(CASE WHEN order_status = 'delivered' THEN 1 ELSE 0 END) AS delivered_orders,\n       SUM(CASE WHEN order_status = 'canceled' THEN 1 ELSE 0 END) AS canceled_orders,\n       ROUND(100.0 * SUM(CASE WHEN order_status = 'canceled' THEN 1 ELSE 0 END)\n             / NULLIF(COUNT(*), 0), 2) AS cancellation_pct\nFROM orders\nWHERE order_purchase_timestamp >= '2016-01-01' AND order_purchase_timestamp < '2019-01-01'\nGROUP BY strftime('%Y', order_purchase_timestamp) ORDER BY year"
+    },
+    {
+      "id": "first_purchase_retention",
+      "question": "For people whose first delivered purchase was in January, February or March 2017, show purchase-retention percentages for cohort months zero through three.",
+      "patterns": [
+        "cohort_analysis",
+        "retention",
+        "customer",
+        "repeat",
+        "month"
+      ],
+      "grain": "Distinct real people per first-purchase cohort and elapsed calendar month.",
+      "assumptions": [
+        "Find the first delivered purchase using all available history, not just the cohort date range.",
+        "Deduplicate each person's activity within each month.",
+        "Month zero is the acquisition month; this measures repeat purchasing, not continuous subscription retention."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "customer_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "customers": [
+          "customer_id",
+          "customer_unique_id"
+        ]
+      },
+      "sql": "WITH purchases AS (\n  SELECT DISTINCT c.customer_unique_id AS person,\n         date(o.order_purchase_timestamp, 'start of month') AS month\n  FROM orders o JOIN customers c ON c.customer_id = o.customer_id\n  WHERE o.order_status = 'delivered'\n), first_purchase AS (\n  SELECT person, MIN(month) AS cohort FROM purchases GROUP BY person\n), cohorts AS (\n  SELECT person, cohort FROM first_purchase WHERE cohort >= '2017-01-01' AND cohort < '2017-04-01'\n), cohort_sizes AS (\n  SELECT cohort, COUNT(*) AS people FROM cohorts GROUP BY cohort\n), ages(age) AS (VALUES (0), (1), (2), (3))\nSELECT s.cohort, a.age AS months_since_first_purchase, s.people AS cohort_people,\n       COUNT(DISTINCT p.person) AS active_people,\n       ROUND(100.0 * COUNT(DISTINCT p.person) / s.people, 2) AS retention_pct\nFROM cohort_sizes s CROSS JOIN ages a\nLEFT JOIN cohorts c ON c.cohort = s.cohort\nLEFT JOIN purchases p ON p.person = c.person AND p.month = date(s.cohort, '+' || a.age || ' months')\nGROUP BY s.cohort, a.age, s.people ORDER BY s.cohort, a.age"
+    },
+    {
+      "id": "customer_rfm_quintiles",
+      "question": "As of 2018-09-01, calculate customer recency, delivered-order frequency and merchandise monetary value, assign RFM quintile scores, and show the twenty highest-spending people.",
+      "patterns": [
+        "rfm_analysis",
+        "recency",
+        "frequency",
+        "monetary",
+        "customer",
+        "ntile",
+        "segmentation"
+      ],
+      "grain": "One row per real customer.",
+      "assumptions": [
+        "Use a fixed historical as-of date and exclude purchases on or after it.",
+        "Only delivered orders with items are eligible; aggregate item revenue before counting orders.",
+        "Higher scores are better. NTILE can split tied metric values; customer_unique_id makes allocation deterministic."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "customer_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "order_items": [
+          "order_id",
+          "price"
+        ],
+        "customers": [
+          "customer_id",
+          "customer_unique_id"
+        ]
+      },
+      "sql": "WITH order_value AS (\n  SELECT order_id, SUM(price) AS revenue FROM order_items GROUP BY order_id\n), customer_metrics AS (\n  SELECT c.customer_unique_id,\n         CAST(julianday('2018-09-01') - julianday(MAX(date(o.order_purchase_timestamp))) AS INTEGER) AS recency_days,\n         COUNT(DISTINCT o.order_id) AS frequency, ROUND(SUM(v.revenue), 2) AS monetary\n  FROM orders o JOIN customers c ON c.customer_id = o.customer_id\n  JOIN order_value v ON v.order_id = o.order_id\n  WHERE o.order_status = 'delivered' AND o.order_purchase_timestamp < '2018-09-01'\n  GROUP BY c.customer_unique_id\n), scored AS (\n  SELECT *,\n         NTILE(5) OVER (ORDER BY recency_days DESC, customer_unique_id) AS r_score,\n         NTILE(5) OVER (ORDER BY frequency, customer_unique_id) AS f_score,\n         NTILE(5) OVER (ORDER BY monetary, customer_unique_id) AS m_score\n  FROM customer_metrics\n)\nSELECT * FROM scored ORDER BY monetary DESC, customer_unique_id LIMIT 20"
+    },
+    {
+      "id": "product_pareto_threshold",
+      "question": "How many leading products are needed to reach at least eighty percent of delivered merchandise revenue, and what cumulative percentage does that smallest ordered prefix capture?",
+      "patterns": [
+        "pareto_analysis",
+        "eighty",
+        "revenue",
+        "concentration",
+        "running_total",
+        "product"
+      ],
+      "grain": "One product before the cumulative window; one summary result.",
+      "assumptions": [
+        "Order by revenue descending and product_id to break ties deterministically.",
+        "Include the product that crosses the threshold; filtering cumulative share <= 80 would exclude it."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status"
+        ],
+        "order_items": [
+          "order_id",
+          "product_id",
+          "price"
+        ]
+      },
+      "sql": "WITH product_revenue AS (\n  SELECT i.product_id, ROUND(SUM(i.price), 2) AS revenue\n  FROM order_items i JOIN orders o ON o.order_id = i.order_id\n  WHERE o.order_status = 'delivered' GROUP BY i.product_id\n), cumulative AS (\n  SELECT *, SUM(revenue) OVER (ORDER BY revenue DESC, product_id\n            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_revenue,\n         SUM(revenue) OVER () AS total_revenue\n  FROM product_revenue\n)\nSELECT COUNT(*) AS products_needed,\n       ROUND(100.0 * MAX(running_revenue) / NULLIF(MAX(total_revenue), 0), 2) AS captured_pct\nFROM cumulative WHERE running_revenue - revenue < 0.80 * total_revenue"
+    },
+    {
+      "id": "consecutive_customer_orders",
+      "question": "Show twenty earliest consecutive delivered-purchase pairs for repeat people, with the days between purchases, using a self join.",
+      "patterns": [
+        "self_join",
+        "row_number",
+        "customer",
+        "repeat",
+        "consecutive",
+        "purchase",
+        "interval"
+      ],
+      "grain": "One pair of consecutive delivered orders per real person.",
+      "assumptions": [
+        "Use customer_unique_id because the same person has multiple customer_id records.",
+        "Number delivered purchases per person, then self-join adjacent positions to avoid quadratic pair comparisons.",
+        "Order_id breaks ties when purchase timestamps are identical."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "customer_id",
+          "order_status",
+          "order_purchase_timestamp"
+        ],
+        "customers": [
+          "customer_id",
+          "customer_unique_id"
+        ]
+      },
+      "sql": "WITH purchases AS (\n  SELECT c.customer_unique_id, o.order_id, o.order_purchase_timestamp,\n         ROW_NUMBER() OVER (\n           PARTITION BY c.customer_unique_id ORDER BY o.order_purchase_timestamp, o.order_id\n         ) AS position\n  FROM orders o JOIN customers c ON c.customer_id = o.customer_id\n  WHERE o.order_status = 'delivered' AND o.order_purchase_timestamp IS NOT NULL\n)\nSELECT a.customer_unique_id, a.order_id AS earlier_order, b.order_id AS later_order,\n       ROUND(julianday(b.order_purchase_timestamp) - julianday(a.order_purchase_timestamp), 2) AS gap_days\nFROM purchases a JOIN purchases b\n  ON b.customer_unique_id = a.customer_unique_id AND b.position = a.position + 1\nORDER BY a.order_purchase_timestamp, a.order_id, b.order_id LIMIT 20"
+    },
+    {
+      "id": "voucher_order_exists",
+      "question": "How many delivered orders used at least one voucher payment, counting each order once even when payments were split?",
+      "patterns": [
+        "exists",
+        "payment",
+        "voucher",
+        "distinct",
+        "order"
+      ],
+      "grain": "One row per delivered order before counting.",
+      "assumptions": [
+        "EXISTS filters orders without multiplying them by their payment records."
+      ],
+      "required_schema": {
+        "orders": [
+          "order_id",
+          "order_status"
+        ],
+        "order_payments": [
+          "order_id",
+          "payment_type"
+        ]
+      },
+      "sql": "SELECT COUNT(*) AS voucher_orders FROM orders o\nWHERE o.order_status = 'delivered'\n  AND EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.order_id AND p.payment_type = 'voucher')"
+    },
+    {
+      "id": "unsold_products_antijoin",
+      "question": "List ten catalog products that have never appeared in a delivered order, including their English category when available.",
+      "patterns": [
+        "not_exists",
+        "anti_join",
+        "product",
+        "unsold",
+        "category"
+      ],
+      "grain": "One row per product with no delivered sale.",
+      "assumptions": [
+        "A product with only canceled orders is unsold under the delivered-sales definition.",
+        "LEFT JOIN retains products without a category translation."
+      ],
+      "required_schema": {
+        "products": [
+          "product_id",
+          "product_category_name"
+        ],
+        "product_category_name_translation": [
+          "product_category_name",
+          "product_category_name_english"
+        ],
+        "orders": [
+          "order_id",
+          "order_status"
+        ],
+        "order_items": [
+          "order_id",
+          "product_id"
+        ]
+      },
+      "sql": "SELECT p.product_id, t.product_category_name_english AS category\nFROM products p LEFT JOIN product_category_name_translation t\n  ON t.product_category_name = p.product_category_name\nWHERE NOT EXISTS (\n  SELECT 1 FROM order_items i JOIN orders o ON o.order_id = i.order_id\n  WHERE i.product_id = p.product_id AND o.order_status = 'delivered'\n)\nORDER BY p.product_id LIMIT 10"
+    }
+  ]
+}
