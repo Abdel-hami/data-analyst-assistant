@@ -19,7 +19,7 @@ from analyst.runtime import Runtime
 from evals.run_conversation import (
     check_references, check_scope, evaluate_conversation, load_conversation, run_evaluation,
 )
-from test_runtime import response
+from tests.support import response
 
 
 class ConversationFixture:

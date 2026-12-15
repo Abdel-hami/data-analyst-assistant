@@ -13,6 +13,9 @@ Conversation context is now selected and compacted before each model call. The o
 successful messages remain in session storage. See [the context engineering walkthrough](docs/context-engineering.md)
 for the implementation steps, settings, comparison procedure and future backend changes.
 
+See [architecture and ownership](docs/architecture.md) for the package boundaries,
+dependency rules, configuration, and migration validation.
+
 ## Setup
 
 Requires Python 3.12+ and uv. From the project directory:
@@ -22,8 +25,11 @@ uv sync --locked
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Set `MODEL` and the corresponding provider API key in `.env`. Paths in `DB_PATH` and
-`GLOSSARY_PATH` are resolved from the project directory, regardless of your working directory.
+Set `MODEL` and the corresponding provider API key in `.env`. Relative paths are
+resolved from the workspace root. An editable checkout uses the project directory,
+regardless of your working directory. For an installed wheel, set `ANALYST_HOME` in
+the shell to your data/configuration workspace; otherwise the current directory is used.
+The runtime loads that workspace's `.env` at startup. Importing the package does not load it.
 The default dataset is `data/olist.db`. The glossary is required and cannot be empty.
 
 To build the database from Olist CSVs, place them in `data/olist_data/` and run:
@@ -36,10 +42,49 @@ This replaces the database. Keep `.env`, database files, CSVs, and eval results 
 
 ## Run
 
+### Chat interface
+
+The React chat shows grouped tool activities, streams the assistant's answer, and
+displays executed SQL and charts. It omits model iterations, reasoning, execution
+times, dataset previews and raw tool outputs. History opens saved conversations;
+the interface does not poll for updates.
+
+For development, start the API and frontend in separate terminals:
+
+```powershell
+uv run uvicorn analyst.api:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Use Node.js 22.12+ or 24+. Vite forwards `/api` to port 8000; set
+`ANALYST_API_URL` to use a different backend address. For a single-server build,
+run `npm run build` inside `frontend`, restart the API and open
+`http://127.0.0.1:8000`. FastAPI serves `frontend/dist` when present.
+`VITE_API_BASE_URL` optionally overrides the frontend API base; separate-origin
+deployments must configure CORS at their reverse proxy.
+
+`POST /sessions/{session_id}/messages/stream` adds an SSE transport to the existing
+run service. It sends only tool activity, answer text, executed SQL and the final
+public result. Output validation still runs to completion; rejected drafts are
+retracted and a failed run never publishes a final answer. Stop uses the existing
+cancellation endpoint. Disconnecting cancels and finalizes the run, retaining its
+trace. The JSON API, CLI, limits, session history and artifact storage are unchanged.
+
+Run `npm test` and `npm run build` inside `frontend` for frontend checks.
+
+### CLI
+
 ```powershell
 uv run python main.py
 # Equivalent:
 uv run python -m analyst.cli
+# Installed console entry point:
+uv run analyst
 # Resume the session ID printed by the CLI:
 uv run python main.py --session ses_your_session_id
 uv run python main.py --list-sessions
@@ -322,28 +367,30 @@ Shutdown cancels active runs and cleans up their database connections.
 
 | File | Responsibility |
 |---|---|
-| `analyst/agent.py` | Agent instructions, tools, answer validation |
-| `analyst/runtime.py` | One question's execution lifecycle |
-| `analyst/sessions.py` | Local sessions, history, run records and traces |
-| `analyst/observability.py` | Model/tool timing and safe JSON events |
-| `analyst/models.py` | Shared answer/session/run/API contracts |
-| `analyst/tools.py` | SQL exploration/execution and session-history recall tools |
-| `analyst/datasets.py` | Complete SQL results exported as typed datasets with small previews |
-| `analyst/python_analysis.py` | Python budgets, input checks, output validation and execution records |
-| `analyst/python_executor.py` | Executor contract and E2B code interpreter adapter |
-| `analyst/artifacts.py` | Session-scoped dataset/output storage and Python audit records |
-| `analyst/context.py` | Framework-independent history selection and exact extracts |
-| `analyst/context_adapter.py` | Pydantic AI messages converted into a bounded working view |
-| `analyst/storage.py` | Session repository contract; SQLite implementation in sessions.py |
-| `analyst/database.py` | Analytical source contract and SQLite adapter |
-| `analyst/schema.py` | Live schema search and declared/documented relationship assembly |
-| `analyst/examples.py` | Validated SQL example catalog and compatible in-memory retrieval |
-| `analyst/retrieval.py` | Shared keyword normalization and small business alias map |
-| `analyst/guardrails.py` | Read-only SQL and query/result limits |
-| `analyst/deps.py` | Per-run connection, deadline, cancellation and callbacks |
-| `analyst/config.py` | Paths, model configuration and validated run limits |
-| `analyst/api.py` | Local HTTP endpoints |
-| `analyst/cli.py` | Interactive terminal interface |
+| `src/analyst/agent/factory.py` | Agent instructions, tools, answer validation |
+| `src/analyst/runtime.py` | One question's execution lifecycle |
+| `src/analyst/persistence/sqlite.py` | Local sessions, history, run records and traces |
+| `src/analyst/telemetry.py` | Best-effort safe JSON events and tool timing |
+| `src/analyst/agent/hooks.py` | Mandatory request context preparation, byte budget and model timing |
+| `src/analyst/models.py` | Shared answer/session/run/API contracts |
+| `src/analyst/agent/tools.py` | SQL exploration/execution and session-history recall tools |
+| `src/analyst/python/datasets.py` | Complete SQL results exported as typed datasets with small previews |
+| `src/analyst/python/analysis.py` | Python budgets, input checks, output validation and execution records |
+| `src/analyst/python/executor.py` | Executor contract and E2B code interpreter adapter |
+| `src/analyst/persistence/artifacts.py` | Session-scoped dataset/output storage and Python audit records |
+| `src/analyst/context/policy.py` | Framework-independent history selection and exact extracts |
+| `src/analyst/context/messages.py` | Pydantic AI messages converted into a bounded working view |
+| `src/analyst/persistence/protocols.py` | Session repository contract; SQLite implementation in sessions.py |
+| `src/analyst/sql/source.py` | Analytical source contract and SQLite adapter |
+| `src/analyst/knowledge/schema.py` | Live schema search and declared/documented relationship assembly |
+| `src/analyst/knowledge/examples.py` | Validated SQL example catalog and compatible in-memory retrieval |
+| `src/analyst/knowledge/retrieval.py` | Shared keyword normalization and small business alias map |
+| `src/analyst/sql/guardrails.py` | Read-only SQL and query/result limits |
+| `src/analyst/agent/deps.py` | Per-run connection, deadline, cancellation and callbacks |
+| `src/analyst/config.py` | Paths, model configuration and validated run limits |
+| `src/analyst/ids.py` / `src/analyst/errors.py` | Shared identifiers and semantic exceptions |
+| `src/analyst/api.py` | Local HTTP endpoints |
+| `src/analyst/cli.py` | Interactive terminal interface |
 
 SQLite WAL stores local application state with a versioned initial schema. Back it up with
 SQLite's online backup API while the service is running. This version is intended for a

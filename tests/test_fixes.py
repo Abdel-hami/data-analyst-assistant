@@ -17,11 +17,13 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from analyst import cli, config
-from analyst.agent import build_agent
-from analyst.deps import Deps
-from analyst.database import SQLiteSource
-from analyst.guardrails import PolicyError, open_readonly, run_readonly_query
-from evals.run_evals import gold_answer, is_correct
+from analyst.agent.factory import build_agent
+from analyst.agent.deps import Deps
+from analyst.sql.source import SQLiteSource
+from analyst.errors import PolicyError
+from analyst.sql.guardrails import open_readonly, run_readonly_query
+from evals.run_evals import gold_answer
+from evals.scoring import is_correct
 
 
 class FixTests(unittest.TestCase):
@@ -53,16 +55,16 @@ class FixTests(unittest.TestCase):
     def test_root_and_glossary_paths(self):
         self.assertEqual(config.ROOT, Path(__file__).resolve().parents[1])
         self.assertEqual(config.project_path("data/olist.db"), config.ROOT / "data/olist.db")
-        self.assertTrue(config.GLOSSARY_PATH.is_file())
+        self.assertTrue(config.Settings.from_env().glossary_path.is_file())
 
     def test_missing_or_empty_glossary_fails(self):
         path = Path(self.directory.name) / "glossary.md"
-        with patch.object(config, "GLOSSARY_PATH", path):
-            with self.assertRaises(FileNotFoundError):
-                build_agent(TestModel())
-            path.write_text("   ", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                build_agent(TestModel())
+        settings = config.Settings.from_env().model_copy(update={"glossary_path": path})
+        with self.assertRaises(FileNotFoundError):
+            build_agent(TestModel(), settings=settings)
+        path.write_text("   ", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            build_agent(TestModel(), settings=settings)
 
     def test_query_row_cap_and_readonly_connection(self):
         _, rows, truncated = run_readonly_query(self.deps.conn, "SELECT * FROM orders", 2, 1)

@@ -15,15 +15,15 @@ from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
 from analyst.api import create_app
-from analyst.artifacts import ArtifactStore
+from analyst.persistence.artifacts import ArtifactStore
 from analyst.config import PythonLimits, RunLimits
-from analyst.datasets import export_dataset
+from analyst.python.datasets import export_dataset
 from analyst.errors import NotFound
-from analyst.guardrails import PolicyError
-from analyst.python_executor import E2BExecutor, ExecutionResult, OutputFile
+from analyst.errors import PolicyError
+from analyst.python.executor import E2BExecutor, ExecutionResult, OutputFile
 from analyst.runtime import Runtime
-from analyst.sessions import new_id
-from test_runtime import RuntimeFixture, response
+from analyst.ids import new_id
+from tests.support import RuntimeFixture, response
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="

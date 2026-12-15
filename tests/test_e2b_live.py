@@ -18,9 +18,9 @@ from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
 from analyst.config import PythonLimits, RunLimits
-from analyst.python_executor import E2BExecutor
+from analyst.python.executor import E2BExecutor
 from analyst.runtime import Runtime
-from test_runtime import response
+from tests.support import response
 
 CODE = """print({'rows': len(df), 'missing': int(df['revenue'].isna().sum()),
        'total': float(df['revenue'].sum())})

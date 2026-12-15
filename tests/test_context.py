@@ -11,11 +11,11 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import FunctionModel
 
-from analyst.context import ContextBuilder, ContextSettings, Turn
-from analyst.context_adapter import ConversationContext, message_bytes
-from analyst.database import SQLiteSource
+from analyst.context.policy import ContextBuilder, ContextSettings, Turn
+from analyst.context.messages import ConversationContext, message_bytes
+from analyst.sql.source import SQLiteSource
 from analyst.runtime import Runtime
-from test_runtime import RuntimeFixture, count_orders, response
+from tests.support import RuntimeFixture, count_orders, response
 
 
 def archived_turn(index, question=None, payload="x" * 2000):

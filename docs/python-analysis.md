@@ -182,13 +182,13 @@ prevents accidental cross-session dataset use; it is not user authorization.
 
 | Component | Responsibility |
 |---|---|
-| `datasets.py` | Bounded SQL-to-typed-dataset conversion and previews |
-| `python_executor.py` | Small executor contract; E2B creation, uploads, code, downloads and kill |
-| `python_analysis.py` | Per-run budgets, input checks, output validation and audit records |
-| `artifacts.py` | Local bytes/manifests, checksum verification and execution persistence |
-| `runtime.py` | Wiring, existing run lifecycle and cleanup |
-| `tools.py` / `agent.py` | Model-facing tools, instructions and result reference validation |
-| `models.py` / `api.py` / `cli.py` | Shared contracts and exposing saved results |
+| `src/analyst/python/datasets.py` | Bounded SQL-to-typed-dataset conversion and previews |
+| `src/analyst/python/executor.py` | Small executor contract; E2B creation, uploads, code, downloads and kill |
+| `src/analyst/python/analysis.py` | Per-run budgets, input checks, output validation and audit records |
+| `src/analyst/persistence/artifacts.py` | Local bytes/manifests, checksum verification and execution persistence |
+| `src/analyst/runtime.py` | Wiring, existing run lifecycle and cleanup |
+| `src/analyst/agent/tools.py` / `src/analyst/agent/factory.py` | Model-facing tools, instructions and result reference validation |
+| `src/analyst/models.py` / `src/analyst/api.py` / `src/analyst/cli.py` | Shared contracts and exposing saved results |
 
 The analytical source contract is unchanged, so a future PostgreSQL adapter can
 produce the same datasets. Changing sandbox providers goes through the executor

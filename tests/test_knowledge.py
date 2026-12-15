@@ -17,16 +17,16 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from analyst import config
-from analyst.agent import build_agent
-from analyst.context import ContextSettings
-from analyst.context_adapter import ConversationContext, message_bytes
-from analyst.database import QueryError, SQLiteSource
-from analyst.deps import Deps
-from analyst.examples import ExampleCatalog, SQLExample
-from analyst.guardrails import PolicyError
+from analyst.agent.factory import build_agent
+from analyst.context.policy import ContextSettings
+from analyst.context.messages import ConversationContext, message_bytes
+from analyst.sql.source import QueryError, SQLiteSource
+from analyst.agent.deps import Deps
+from analyst.knowledge.examples import ExampleCatalog, SQLExample
+from analyst.errors import PolicyError
 from analyst.runtime import Runtime
-from analyst.schema import SchemaCatalog
-from test_runtime import RuntimeFixture, count_orders, response
+from analyst.knowledge.schema import SchemaCatalog
+from tests.support import RuntimeFixture, count_orders, response
 
 
 def complete_schema(catalog):
@@ -51,7 +51,7 @@ class SchemaToolTests(unittest.TestCase):
             """)
         source = SQLiteSource(path)
         self.deps = Deps(conn=source.connect(), source=source,
-                         schema_metadata=json.loads(config.SCHEMA_CATALOG_PATH.read_text()))
+                         schema_metadata=json.loads(config.Settings.from_env().schema_catalog_path.read_text()))
         self.addCleanup(source.close, self.deps.conn)
         self.ctx = SimpleNamespace(deps=self.deps, run_id="schema-test")
         self.tools = build_agent(TestModel())._function_toolset.tools
@@ -105,7 +105,7 @@ class SchemaToolTests(unittest.TestCase):
 class ExampleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.catalog = ExampleCatalog.load(config.SQL_EXAMPLES_PATH)
+        cls.catalog = ExampleCatalog.load(config.Settings.from_env().sql_examples_path)
         cls.schema = complete_schema(cls.catalog)
 
     def test_pattern_coverage_and_questions_are_separate_from_eval_fixtures(self):
@@ -115,7 +115,7 @@ class ExampleTests(unittest.TestCase):
                          "cohort_analysis", "rfm_analysis", "pareto_analysis", "self_join"} <= patterns)
         questions = set()
         for filename in ("questions.yaml", "conversation.yaml", "conversations.yaml"):
-            fixture = yaml.safe_load((config.ROOT / "evals" / filename).read_text())
+            fixture = yaml.safe_load((Path(__file__).resolve().parents[1] / "evals" / filename).read_text())
             cases = fixture if isinstance(fixture, list) else fixture["turns"]
             questions.update(" ".join(case["question"].casefold().split()) for case in cases)
         self.assertTrue(all(" ".join(e.question.casefold().split()) not in questions for e in self.catalog.examples))

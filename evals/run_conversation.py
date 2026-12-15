@@ -17,12 +17,13 @@ import yaml
 from sqlglot import exp
 
 from analyst import config
-from analyst.context import ContextSettings
-from analyst.database import QueryError, SQLiteSource
-from analyst.guardrails import PolicyError
+from analyst.context.policy import ContextSettings
+from analyst.sql.source import QueryError, SQLiteSource
+from analyst.errors import PolicyError
 from analyst.runtime import Runtime
-from analyst.sessions import new_id, timestamp
-from evals.run_evals import is_correct
+from analyst.ids import new_id
+from datetime import UTC, datetime
+from evals.scoring import is_correct
 
 HERE = Path(__file__).parent
 
@@ -179,12 +180,14 @@ async def evaluate_conversation(runtime: Runtime, conversation: dict) -> dict:
 
 
 async def run_evaluation(conversation: dict, path: Path, modes: list[str]) -> dict:
+    app_settings = config.Settings.from_env()
     settings = ContextSettings.from_env()
-    report = {"name": conversation["name"], "created_at": timestamp(), "variants": {}}
+    report = {"name": conversation["name"], "created_at": datetime.now(UTC).isoformat(), "variants": {}}
     for mode in modes:
         print(f"\nContext {mode}: one fresh session, {len(conversation['turns'])} ordered questions")
         state_path = path.with_name(f"{path.stem}_{mode}.db")
-        runtime = Runtime(state_path=state_path, context_settings=replace(settings, enabled=mode == "on"))
+        runtime = Runtime(state_path=state_path, context_settings=replace(settings, enabled=mode == "on"),
+                          settings=app_settings)
         result = await evaluate_conversation(runtime, conversation)
         result["trace_database"] = str(state_path.resolve())
         report["variants"][mode] = result
@@ -208,7 +211,7 @@ def main() -> None:
     args = parser.parse_args()
     conversation = load_conversation(args.fixture)
     if args.check_references:
-        source = SQLiteSource(config.DB_PATH)
+        source = SQLiteSource(config.Settings.from_env().db_path)
         conn = source.connect()
         try:
             check_references(source, conn, conversation["turns"], config.RunLimits.from_env().query_timeout_s)

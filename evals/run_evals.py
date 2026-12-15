@@ -9,15 +9,15 @@ Each run is saved to evals/results/ so you can compare runs and debug failures.
 import json
 import sys
 import asyncio
-from decimal import Decimal, InvalidOperation
+from evals.scoring import is_correct
 from pathlib import Path
 
 import yaml
 
 from analyst import config
-from analyst.guardrails import run_readonly_query
+from analyst.sql.guardrails import run_readonly_query
 from analyst.runtime import Runtime
-from analyst.sessions import new_id
+from analyst.ids import new_id
 
 HERE = Path(__file__).parent
 
@@ -27,33 +27,6 @@ def gold_answer(conn, sql: str) -> str:
     if truncated or len(rows) != 1 or len(cols) != 1:
         raise ValueError("Reference SQL must return exactly one row and one column.")
     return str(rows[0][0])
-
-
-def to_number(s: str) -> Decimal | None:
-    try:
-        value = Decimal(s.strip())
-        return value if value.is_finite() else None
-    except InvalidOperation:
-        return None
-
-
-def is_correct(
-    kind: str, gold: str, got: str | None, *,
-    absolute_tolerance: float = 0, relative_tolerance: float = 0,
-) -> bool:
-    if got is None:
-        return False
-    if kind in {"integer", "number"}:
-        expected, actual = to_number(gold), to_number(got)
-        if expected is None or actual is None:
-            return False
-        if kind == "integer":
-            return expected == actual and actual == actual.to_integral_value()
-        tolerance = max(
-            Decimal(str(absolute_tolerance)), abs(expected) * Decimal(str(relative_tolerance))
-        )
-        return abs(expected - actual) <= tolerance
-    return gold.strip().casefold() == got.strip().casefold()
 
 
 async def evaluate(runtime: Runtime, cases: list[dict]) -> dict:

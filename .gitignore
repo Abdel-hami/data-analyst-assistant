@@ -20,3 +20,7 @@ data/olist_data/
 evals/results/*
 !evals/results/.gitkeep
 var/
+
+# Frontend dependencies and build cache
+node_modules/
+*.tsbuildinfo

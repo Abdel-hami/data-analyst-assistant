@@ -54,7 +54,7 @@ CLI / FastAPI / evaluation
    from the current run. This isolation does not provide user authorization; ownership
    checks must be added before loading session data when users are introduced.
 
-`RunTelemetry` applies the view before **every** model request. The active question and
+`AgentRequestPolicy` applies the view before **every** model request. The active question and
 its live tool calls/results stay intact. Selection removes whole completed turns, avoiding
 broken tool-call/result pairs. The small, approved business glossary stays in the current
 instructions; database schemas remain available on demand through the SQL tools.
@@ -68,14 +68,15 @@ historical audit metadata as repeated prompt text.
 
 | File | What it owns | Why it is separate |
 |---|---|---|
-| `analyst/context.py` | `ContextSettings`, `Turn`, `ContextPlan`, `ContextBuilder` | Selection policy has no framework or database dependency |
-| `analyst/context_adapter.py` | Pydantic AI turn extraction and request assembly | A different agent framework needs a new adapter, not a new selection policy |
-| `analyst/runtime.py` | Loading history, run lifecycle, assembling dependencies, saving raw messages | CLI, HTTP and evaluation follow the same path |
-| `analyst/storage.py` | `SessionRepository` protocol | Runtime depends on storage behavior, not SQLite statements |
-| `analyst/sessions.py` | SQLite session/run/query/event persistence | Existing data format and session IDs remain compatible |
-| `analyst/database.py` | `AnalyticalSource` protocol and `SQLiteSource` | Connections, catalog SQL, dialect, query safety and interruption belong to the data adapter |
-| `analyst/observability.py` | Context/model/tool events and preflight limit | Makes context changes measurable |
-| `analyst/tools.py` | Narrow model-facing tools | Tools receive the scoped run dependencies |
+| `src/analyst/context/policy.py` | `ContextSettings`, `Turn`, `ContextPlan`, `ContextBuilder` | Selection policy has no framework or database dependency |
+| `src/analyst/context/messages.py` | Pydantic AI turn extraction and request assembly | A different agent framework needs a new adapter, not a new selection policy |
+| `src/analyst/runtime.py` | Loading history, run lifecycle, assembling dependencies, saving raw messages | CLI, HTTP and evaluation follow the same path |
+| `src/analyst/persistence/protocols.py` | `SessionRepository` protocol | Runtime depends on storage behavior, not SQLite statements |
+| `src/analyst/persistence/sqlite.py` | SQLite session/run/query/event persistence | Existing data format and session IDs remain compatible |
+| `src/analyst/sql/source.py` | `AnalyticalSource` protocol and `SQLiteSource` | Connections, catalog SQL, dialect, query safety and interruption belong to the data adapter |
+| `src/analyst/agent/hooks.py` | Mandatory context preparation and preflight byte limit | Applied before every model request |
+| `src/analyst/telemetry.py` | Safe events and tool timing | Best-effort sinks remain separate from request policy |
+| `src/analyst/agent/tools.py` | Narrow model-facing tools | Tools receive the scoped run dependencies |
 
 A `Protocol` is a description of required methods. Adapters do not need to inherit from
 it, and there is no dependency-injection framework. `Runtime(store=..., source=...)`

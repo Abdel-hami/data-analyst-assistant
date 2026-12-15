@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from analyst.api import create_app
 from analyst.models import Usage
-from test_runtime import RuntimeFixture
+from tests.support import RuntimeFixture
 
 
 class ApiTests(RuntimeFixture, unittest.TestCase):
